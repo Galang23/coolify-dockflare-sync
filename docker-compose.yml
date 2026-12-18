@@ -1,0 +1,23 @@
+services:
+  coolify-dockflare-sync:
+    build: .
+    container_name: coolify-dockflare-sync
+    restart: unless-stopped
+    environment:
+      COOLIFY_URL: ${COOLIFY_URL}
+      COOLIFY_TOKEN: ${COOLIFY_TOKEN}
+      DOCKFLARE_URL: ${DOCKFLARE_URL}
+      DOCKFLARE_API_KEY: ${DOCKFLARE_API_KEY}
+      DOCKFLARE_TUNNEL_ID: ${DOCKFLARE_TUNNEL_ID}
+      TARGET_SERVICE: ${TARGET_SERVICE:-http://localhost:8180}
+      POLL_INTERVAL: ${POLL_INTERVAL:-120}
+      SYNC_DELETE: ${SYNC_DELETE:-true}
+      DRY_RUN: ${DRY_RUN:-false}
+      EXCLUDE_HOSTNAMES: ${EXCLUDE_HOSTNAMES:-}
+      DOCKFLARE_ACCESS_GROUP_IDS: ${DOCKFLARE_ACCESS_GROUP_IDS:-}
+      STATE_FILE: /data/state.json
+    volumes:
+      - sync_data:/data
+
+volumes:
+  sync_data:
