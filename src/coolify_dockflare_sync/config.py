@@ -19,6 +19,14 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class ServerTarget:
+    """Target origin URLs for a Coolify server."""
+
+    http_service: str
+    https_service: str | None = None
+
+
+@dataclass(frozen=True)
 class Config:
     """Validated runtime configuration."""
 
@@ -28,6 +36,9 @@ class Config:
     dockflare_api_key: str
     dockflare_tunnel_id: str
     target_service: str = DEFAULT_TARGET_SERVICE
+    target_https_service: str | None = None
+    auto_scheme_routing: bool = True
+    server_targets: dict[str, ServerTarget] | None = None
     poll_interval: int = DEFAULT_POLL_INTERVAL
     sync_delete: bool = True
     dry_run: bool = False
@@ -87,6 +98,41 @@ def _validate_http_url(value: str, name: str) -> str:
     return cleaned
 
 
+def _parse_server_targets(raw: str | None) -> dict[str, ServerTarget]:
+    """Parse SERVER_TARGETS like 'armple=http://100.83.190.67:8180|https://100.83.190.67:8443'."""
+    if not raw or not raw.strip():
+        return {}
+    targets: dict[str, ServerTarget] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ConfigError(
+                f"SERVER_TARGETS entry must be server=url[|https_url], got: {item!r}"
+            )
+        server_key, urls_raw = item.split("=", 1)
+        key = server_key.strip().lower()
+        if not key:
+            raise ConfigError(f"SERVER_TARGETS entry has empty server key: {item!r}")
+        parts = [p.strip() for p in urls_raw.split("|") if p.strip()]
+        if not parts or len(parts) > 2:
+            raise ConfigError(
+                f"SERVER_TARGETS entry for {key!r} must have 1 or 2 URLs, got: {urls_raw!r}"
+            )
+        http_service = _validate_http_url(parts[0], f"SERVER_TARGETS[{key}]")
+        https_service = (
+            _validate_http_url(parts[1], f"SERVER_TARGETS[{key}]")
+            if len(parts) == 2
+            else None
+        )
+        targets[key] = ServerTarget(
+            http_service=http_service,
+            https_service=https_service,
+        )
+    return targets
+
+
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     """Build Config from environment variables."""
     if env is None:
@@ -107,6 +153,12 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
 
     coolify_url = _validate_http_url(env["COOLIFY_URL"], "COOLIFY_URL")
     dockflare_url = _validate_http_url(env["DOCKFLARE_URL"], "DOCKFLARE_URL")
+    target_https_raw = env.get("TARGET_HTTPS_SERVICE", "").strip()
+    target_https_service = (
+        _validate_http_url(target_https_raw, "TARGET_HTTPS_SERVICE")
+        if target_https_raw
+        else None
+    )
 
     return Config(
         coolify_url=coolify_url,
@@ -116,6 +168,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         dockflare_tunnel_id=env["DOCKFLARE_TUNNEL_ID"].strip(),
         target_service=env.get("TARGET_SERVICE", "").strip()
         or DEFAULT_TARGET_SERVICE,
+        target_https_service=target_https_service,
+        auto_scheme_routing=_get_bool(env, "AUTO_SCHEME_ROUTING", default=True),
+        server_targets=_parse_server_targets(env.get("SERVER_TARGETS")) or None,
         poll_interval=_get_int(env, "POLL_INTERVAL", DEFAULT_POLL_INTERVAL),
         sync_delete=_get_bool(env, "SYNC_DELETE", default=True),
         dry_run=_get_bool(env, "DRY_RUN", default=False),

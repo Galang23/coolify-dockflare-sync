@@ -49,3 +49,18 @@ Use this guide to diagnose and fix common configuration and runtime issues.
 ### `Rate limited by DockFlare while syncing <hostname>`
 - **Cause:** DockFlare's `POST /api/v2/rules/manual` endpoint allows 5 requests per 60 seconds, and retries were exhausted during a large batch update.
 - **Fix:** Wait for the next `POLL_INTERVAL` cycle; already-created rules are skipped on the next pass, so remaining domains will be picked up automatically.
+
+---
+
+## Traefik & Tunnel TLS Issues
+
+### Infinite `302` redirect loop (`ERR_TOO_MANY_REDIRECTS`)
+- **Cause:** The resource's domain in Coolify starts with `https://` (causing Traefik to redirect port `80` requests to `https://`), while `TARGET_SERVICE` (or `dockflare.service`) points to Traefik's HTTP port (`http://coolify-proxy:80`).
+- **Fix:** Either change the resource's domain in Coolify to `http://` and restart the resource (Cloudflare still serves HTTPS to visitors), or point the DockFlare rule to `https://coolify-proxy:443` with **No TLS Verify** enabled.
+
+### Traefik still serves `TRAEFIK DEFAULT CERT` after enabling `dnschallenge`
+- **Cause:** One of the following:
+  1. No active router is attached to the `https` entrypoint yet (for example, all resources still use `http://`, or you saved an `https://` domain in Coolify without restarting the resource so its Docker labels weren't updated).
+  2. `CF_DNS_API_TOKEN` was wrapped in quotes inside a YAML list (`- CF_DNS_API_TOKEN='...'`), passing literal quote characters to Cloudflare.
+  3. **Save** was clicked in Coolify's Proxy Configuration without clicking **Restart Proxy**.
+- **Fix:** Remove any quotes around `CF_DNS_API_TOKEN`, click **Save** and **Restart Proxy**, then **Restart** at least one resource with an `https://` domain and check **Proxy → Logs** (with `--log.level=INFO`).

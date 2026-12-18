@@ -38,7 +38,12 @@ def run_sync_once(
     dockflare: DockFlareClient,
 ) -> SyncResult:
     """Run one full-sync cycle from Coolify to DockFlare."""
-    desired_routes = coolify.get_desired_routes(config.target_service)
+    desired_routes = coolify.get_desired_routes(
+        config.target_service,
+        https_service=config.target_https_service,
+        server_targets=config.server_targets,
+        auto_scheme=config.auto_scheme_routing,
+    )
     desired_routes = {
         host: svc
         for host, svc in desired_routes.items()

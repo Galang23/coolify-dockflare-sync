@@ -42,7 +42,7 @@ Each polling cycle (`POLL_INTERVAL`, default `120` seconds):
 ```yaml
 services:
   coolify-dockflare-sync:
-    image: ghcr.io/<your-github-username>/coolify-dockflare-sync:latest
+    image: ghcr.io/galang23/coolify-dockflare-sync:latest
     restart: unless-stopped
     environment:
       COOLIFY_URL: https://coolify.example.com
@@ -73,6 +73,9 @@ volumes:
 | `DOCKFLARE_API_KEY` | Yes | — | DockFlare `MASTER_API_KEY` for `/api/v2` authentication. |
 | `DOCKFLARE_TUNNEL_ID` | Yes | — | Target Cloudflare Tunnel UUID registered in DockFlare. |
 | `TARGET_SERVICE` | No | `http://localhost:8180` | Default origin service URL for synced rules. |
+| `TARGET_HTTPS_SERVICE` | No | — | Explicit origin URL for `https://` Coolify domains (overrides `:80` → `:443` auto-mapping). |
+| `AUTO_SCHEME_ROUTING` | No | `true` | Automatically route `https://` Coolify domains to `:443` (or `TARGET_HTTPS_SERVICE`) and `http://` domains to `:80` when using standard ports. |
+| `SERVER_TARGETS` | No | — | Comma-separated per-server overrides: `server=http_url[|https_url]` (matched by Coolify server name, UUID, or IP). |
 | `POLL_INTERVAL` | No | `120` | Seconds between sync cycles (must be `> 0`). |
 | `SYNC_DELETE` | No | `true` | Delete tracked rules when their domains are removed from Coolify. |
 | `DRY_RUN` | No | `false` | Log planned actions without modifying DockFlare or state. |
@@ -84,7 +87,7 @@ volumes:
 
 ## Documentation
 
-- [Setup and Deployment Guide](docs/setup-and-deploy.md) — Obtain credentials, deploy in Coolify, and verify with dry-run.
+- [Setup and Deployment Guide](docs/setup-and-deploy.md) — Obtain credentials, deploy in Coolify, single-server vs. multi-server setup, Traefik wildcard SSL, and verify with dry-run.
 - [Routing and Sync Behavior](docs/routing-and-sync.md) — Full-sync ownership, dynamic `dockflare.service` labels, and rate limiting.
 - [Troubleshooting](docs/troubleshooting.md) — Common errors and how to resolve them.
 
@@ -93,3 +96,9 @@ volumes:
 ```sh
 PYTHONPATH=src pytest -v
 ```
+
+## Acknowledgments & Inspiration
+
+- [DockFlare](https://github.com/ChrispyBacon-dev/DockFlare) — Cloudflare Tunnel, DNS, and Access policy manager whose REST API v2 powers the rule synchronization.
+- [coolify-cf-tunnel-sync](https://github.com/KSEGIT/coolify-cf-tunnel-sync) — Original inspiration for the Coolify-to-Cloudflare Tunnel polling sync workflow.
+- [Coolify](https://coolify.io) — Self-hosted PaaS platform and API.

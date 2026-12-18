@@ -9,7 +9,7 @@ class FakeCoolify:
     def __init__(self, routes: dict[str, str]) -> None:
         self._routes = routes
 
-    def get_desired_routes(self, default_service: str) -> dict[str, str]:
+    def get_desired_routes(self, default_service: str, **kwargs) -> dict[str, str]:
         return dict(self._routes)
 
 
