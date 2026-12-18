@@ -1,25 +1,49 @@
 # coolify-dockflare-sync
 
-Sinkronisasi otomatis domain aplikasi dan service Coolify ke **DockFlare** melalui DockFlare REST API v2 (`/api/v2/rules/manual`).
+Automatically synchronize Coolify application and service domains to **DockFlare** using the DockFlare REST API v2.
 
-## Cara kerja
+## Overview
 
-Setiap siklus polling:
-1. Mengambil daftar `applications` (`/api/v1/applications`) dan `services` (`/api/v1/services`) dari Coolify.
-2. Mengekstrak domain (`fqdn`) dan target service (dari label `dockflare.service=...` di `custom_labels` Coolify, atau fallback ke `TARGET_SERVICE`).
-3. Mengambil daftar rule aktif dari DockFlare (`GET /api/v2/overview`).
-4. Melakukan full sync untuk rule yang dikelola oleh service ini (dilacak di `STATE_FILE`):
-   - **Create**: membuat rule manual baru (`POST /api/v2/rules/manual`).
-   - **Update**: memperbarui target service jika berubah pada rule manual yang sama.
-   - **Delete** (jika `SYNC_DELETE=true`): menghapus rule yang sebelumnya dibuat oleh service ini jika domainnya sudah tidak ada di Coolify (`DELETE /api/v2/rules/manual/<rule_key>`). Rule Docker atau rule manual buatan user di UI DockFlare tidak akan disentuh.
-   - Otomatis menangani rate limit DockFlare (`429`, 5 req/60s pada `POST /api/v2/rules/manual`).
+When you assign or update a domain (`fqdn`) on an application or service in Coolify, `coolify-dockflare-sync` reconciles that domain into DockFlare as a managed manual ingress rule. DockFlare then handles the Cloudflare Tunnel configuration, DNS records, and optional Access policies without conflicting with DockFlare's own reconciler.
 
-## Quickstart (Docker Compose)
+### Key Capabilities
+
+- **Full sync with ownership tracking**: Creates, updates, and deletes rules that `coolify-dockflare-sync` created (tracked in `STATE_FILE`). User-created manual rules in the DockFlare UI and Docker-label rules are left untouched.
+- **Applications and Services**: Reads both `/api/v1/applications` and `/api/v1/services` from Coolify.
+- **Per-app dynamic target service**: Routes traffic to `TARGET_SERVICE` by default, or overrides per resource via Coolify `custom_labels` (`dockflare.service=<url>`).
+- **Rate-limit aware**: Automatically backs off and retries when DockFlare returns HTTP `429` on `POST /api/v2/rules/manual`.
+- **Dry-run mode**: Preview intended changes in logs without mutating DockFlare or local state.
+
+## How It Works
+
+Each polling cycle (`POLL_INTERVAL`, default `120` seconds):
+
+1. Fetch applications (`/api/v1/applications`) and services (`/api/v1/services`) from Coolify.
+2. Extract bare hostnames from `fqdn` and resolve each resource's target service (`dockflare.service` label or `TARGET_SERVICE`).
+3. Fetch current rules from DockFlare (`GET /api/v2/overview`).
+4. Reconcile differences:
+   - **Create**: Hostname not in DockFlare (and not covered by an active wildcard rule) → `POST /api/v2/rules/manual`.
+   - **Update**: Active manual rule on the same `tunnel_id` whose `service` changed → `POST /api/v2/rules/manual`.
+   - **Delete** (when `SYNC_DELETE=true`): Rule key tracked in `STATE_FILE` that is no longer present in Coolify → `DELETE /api/v2/rules/manual/<rule_key>`.
+   - **Skip**: Hostnames in `EXCLUDE_HOSTNAMES`, hostnames covered by an active wildcard (`*.example.com`), or rules owned by Docker labels / another tunnel.
+
+## Prerequisites
+
+- **Coolify** instance with an API token (read-only access is sufficient).
+- **DockFlare** instance with:
+  - `MASTER_API_KEY` configured (used as `DOCKFLARE_API_KEY`).
+  - Target Cloudflare Tunnel UUID (`DOCKFLARE_TUNNEL_ID`).
+  - Cloudflare Zone configured or resolvable in DockFlare.
+
+## Quickstart
+
+1. Create a `docker-compose.yml` stack (or deploy directly in Coolify):
 
 ```yaml
 services:
   coolify-dockflare-sync:
-    build: .
+    image: ghcr.io/<your-github-username>/coolify-dockflare-sync:latest
+    restart: unless-stopped
     environment:
       COOLIFY_URL: https://coolify.example.com
       COOLIFY_TOKEN: your-coolify-api-token
@@ -27,42 +51,44 @@ services:
       DOCKFLARE_API_KEY: your-dockflare-master-api-key
       DOCKFLARE_TUNNEL_ID: your-tunnel-uuid
       TARGET_SERVICE: http://localhost:8180
+      DRY_RUN: "true"
+      STATE_FILE: /data/state.json
     volumes:
       - sync_data:/data
-    restart: unless-stopped
 
 volumes:
   sync_data:
 ```
 
-## Environment Variables
+2. Start the container and inspect the logs to verify the planned changes.
+3. Set `DRY_RUN: "false"` and redeploy to apply changes.
 
-| Var | Wajib | Default | Keterangan |
+## Configuration Reference
+
+| Variable | Required | Default | Description |
 |---|---|---|---|
-| `COOLIFY_URL` | ya | — | URL instance Coolify |
-| `COOLIFY_TOKEN` | ya | — | Coolify API token (read access cukup) |
-| `DOCKFLARE_URL` | ya | — | URL instance DockFlare |
-| `DOCKFLARE_API_KEY` | ya | — | `MASTER_API_KEY` DockFlare |
-| `DOCKFLARE_TUNNEL_ID` | ya | — | UUID Cloudflare Tunnel di DockFlare |
-| `TARGET_SERVICE` | tidak | `http://localhost:8180` | Target service default jika tidak ada label `dockflare.service=...` |
-| `POLL_INTERVAL` | tidak | `120` | Interval polling (detik) |
-| `SYNC_DELETE` | tidak | `true` | Hapus rule milik sync ini jika dihapus dari Coolify |
-| `DRY_RUN` | tidak | `false` | Mode simulasi tanpa menulis ke DockFlare / state |
-| `EXCLUDE_HOSTNAMES` | tidak | — | Daftar hostname dipisah koma yang diabaikan |
-| `DOCKFLARE_ACCESS_GROUP_IDS` | tidak | — | Daftar Access Group ID dipisah koma |
-| `DOCKFLARE_ZONE_ID` | tidak | — | Override Cloudflare Zone ID |
-| `DOCKFLARE_ZONE_NAME` | tidak | — | Override nama zone Cloudflare |
-| `STATE_FILE` | tidak | `/data/state.json` | File state untuk melacak rule milik sync ini |
+| `COOLIFY_URL` | Yes | — | Base URL of your Coolify instance (`http://` or `https://`). |
+| `COOLIFY_TOKEN` | Yes | — | Coolify API bearer token. |
+| `DOCKFLARE_URL` | Yes | — | Base URL of your DockFlare instance (`http://` or `https://`). |
+| `DOCKFLARE_API_KEY` | Yes | — | DockFlare `MASTER_API_KEY` for `/api/v2` authentication. |
+| `DOCKFLARE_TUNNEL_ID` | Yes | — | Target Cloudflare Tunnel UUID registered in DockFlare. |
+| `TARGET_SERVICE` | No | `http://localhost:8180` | Default origin service URL for synced rules. |
+| `POLL_INTERVAL` | No | `120` | Seconds between sync cycles (must be `> 0`). |
+| `SYNC_DELETE` | No | `true` | Delete tracked rules when their domains are removed from Coolify. |
+| `DRY_RUN` | No | `false` | Log planned actions without modifying DockFlare or state. |
+| `EXCLUDE_HOSTNAMES` | No | — | Comma-separated hostnames to ignore completely. |
+| `DOCKFLARE_ACCESS_GROUP_IDS` | No | — | Comma-separated DockFlare Access Group IDs attached to synced rules. |
+| `DOCKFLARE_ZONE_ID` | No | — | Explicit Cloudflare Zone ID passed to DockFlare. |
+| `DOCKFLARE_ZONE_NAME` | No | — | Explicit Cloudflare Zone name passed to DockFlare. |
+| `STATE_FILE` | No | `/data/state.json` | Path to the JSON file tracking rule keys owned by this service. |
 
-## Target Service Dinamis per App/Service
+## Documentation
 
-Di Coolify, tambahkan custom label berikut pada app atau service jika ingin mengarahkan domain ke target service selain `TARGET_SERVICE`:
+- [Setup and Deployment Guide](docs/setup-and-deploy.md) — Obtain credentials, deploy in Coolify, and verify with dry-run.
+- [Routing and Sync Behavior](docs/routing-and-sync.md) — Full-sync ownership, dynamic `dockflare.service` labels, and rate limiting.
+- [Troubleshooting](docs/troubleshooting.md) — Common errors and how to resolve them.
 
-```text
-dockflare.service=http://my-container:3000
-```
-
-## Menjalankan Test
+## Development
 
 ```sh
 PYTHONPATH=src pytest -v
